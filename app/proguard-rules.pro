@@ -1,0 +1,2 @@
+-keep class com.chesscs.app.StockfishEngine { *; }
+-keepclassmembers class com.chesscs.app.EngineBridge { @android.webkit.JavascriptInterface <methods>; }

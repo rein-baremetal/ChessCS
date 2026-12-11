@@ -1,0 +1,2 @@
+{ "private": true, "description": "Checks for the Chess CS interface. Run: npm install && npx playwright install chromium && node ui_smoke.js",
+  "dependencies": { "chess.js": "0.10.3", "playwright": "^1.48.0", "stockfish": "^17.1.0" } }
