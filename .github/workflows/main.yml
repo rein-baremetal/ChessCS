@@ -1,0 +1,84 @@
+name: Build Chess CS
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      engine:
+        description: "Stockfish source: sf17 (Stockfish 17.1, 75 MB network, tested) or master (138 MB network)"
+        required: true
+        default: sf17
+        type: choice
+        options: [sf17, master]
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      ENGINE: ${{ inputs.engine || 'sf17' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Locate the engine folder
+        run: |
+          source scripts/engine-dir.sh
+          echo "ENGINE_DIR=$(engine_dir "$ENGINE")" >> "$GITHUB_ENV"
+
+      # Fails early with a clear list if the engine folder was not committed completely,
+      # and restores sf17 from the official Stockfish tag sf_17.1 when that happens.
+      - name: Check or restore the Stockfish sources
+        run: bash scripts/fetch-engine.sh "$ENGINE"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Build the web interface
+        run: node scripts/build-web.js
+
+      - name: Cache engine network
+        uses: actions/cache@v4
+        with:
+          path: app/src/main/assets/nets
+          key: nets-${{ env.ENGINE }}-${{ hashFiles(format('{0}/src/evaluate.h', env.ENGINE_DIR)) }}
+
+      - name: Fetch the Stockfish network
+        run: bash scripts/fetch-nets.sh "$ENGINE"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare signing key (optional)
+        env:
+          KEYSTORE_B64: ${{ secrets.CS_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "CS_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+            echo "CS_KEYSTORE_PASSWORD=${{ secrets.CS_KEYSTORE_PASSWORD }}" >> "$GITHUB_ENV"
+            echo "CS_KEY_ALIAS=${{ secrets.CS_KEY_ALIAS }}" >> "$GITHUB_ENV"
+            echo "CS_KEY_PASSWORD=${{ secrets.CS_KEY_PASSWORD }}" >> "$GITHUB_ENV"
+          else
+            echo "No signing secrets set: the release APK will be signed with the debug key."
+          fi
+
+      - name: Build APK and AAB
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease bundleRelease -PsfEngine="$ENGINE"
+
+      - name: Name the files
+        run: |
+          mkdir -p out
+          cp app/build/outputs/apk/release/app-release.apk out/ChessCS-${ENGINE}.apk
+          cp app/build/outputs/bundle/release/app-release.aab out/ChessCS-${ENGINE}.aab
+          ls -lh out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChessCS-${{ env.ENGINE }}
+          path: out/*
+          if-no-files-found: error
